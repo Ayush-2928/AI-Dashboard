@@ -85,6 +85,14 @@ def generate_viz_config(master_schema_context, forced_domain=None):
     - Use LINE charts when showing trends over time periods
     - Use BAR charts when comparing categories or showing rankings
     - Use SANKEY for hierarchical flow/decomposition analysis
+
+     **TITLE REQUIREMENTS**:
+    - Titles MUST be specific and describe what metric is being shown in detail
+    - BAD: "Monthly Trend", "Distribution", "Breakdown"
+    - GOOD: "Monthly Revenue Trend", "Sales by Region", "Product Category Performance"
+    - Include the actual metric name (Revenue, Count, Orders, etc.) and dimension (by Month, by Region, etc.)
+    - For Sankey: "Root Cause: [Metric] by [Dimension1] → [Dimension2] → [Dimension3]"
+    
     
     RETURN JSON:
     {{
@@ -534,26 +542,28 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                         if num_col:
                             sql = f"SELECT CAST({date_col} AS DATE) as x, SUM({num_col}) as y FROM final_view GROUP BY 1 ORDER BY 1"
                             c_data["ylabel"] = num_col.title()
+                            c_data["title"] = f"{num_col.replace('_', ' ').title()} Over Time"  # IMPROVED
                         else:
                             sql = f"SELECT CAST({date_col} AS DATE) as x, COUNT(*) as y FROM final_view GROUP BY 1 ORDER BY 1"
                             c_data["ylabel"] = "Count"
+                            c_data["title"] = f"Record Count by {date_col.replace('_', ' ').title()}"  # IMPROVED
                         
                         df = con.execute(sql).df().fillna(0)
                         c_data["type"] = "line"
-                        c_data["title"] = "Trend Over Time"
                 
-                elif i == 1 and chart["type"] == "heatmap":  # Heatmap
-                    if len(valid_text_cols) >= 2:
-                        cat1, cat2 = valid_text_cols[0], valid_text_cols[1]
-                        num_col = valid_num_cols[0] if valid_num_cols and valid_num_cols[0] != "COUNT(*)" else None
-                        
-                        if num_col:
-                            sql = f"SELECT {cat1} as x, {cat2} as y, SUM({num_col}) as z FROM final_view GROUP BY 1, 2"
-                        else:
-                            sql = f"SELECT {cat1} as x, {cat2} as y, COUNT(*) as z FROM final_view GROUP BY 1, 2"
-                        
-                        df = con.execute(sql).df().fillna(0)
-                        c_data["title"] = f"{cat1.title()} vs {cat2.title()}"
+                    elif i == 1 and chart["type"] == "heatmap":  # Heatmap
+                        if len(valid_text_cols) >= 2:
+                            cat1, cat2 = valid_text_cols[0], valid_text_cols[1]
+                            num_col = valid_num_cols[0] if valid_num_cols and valid_num_cols[0] != "COUNT(*)" else None
+                            
+                            if num_col:
+                                sql = f"SELECT {cat1} as x, {cat2} as y, SUM({num_col}) as z FROM final_view GROUP BY 1, 2"
+                                c_data["title"] = f"{num_col.replace('_', ' ').title()} by {cat1.replace('_', ' ').title()} & {cat2.replace('_', ' ').title()}"  # IMPROVED
+                            else:
+                                sql = f"SELECT {cat1} as x, {cat2} as y, COUNT(*) as z FROM final_view GROUP BY 1, 2"
+                                c_data["title"] = f"Distribution: {cat1.replace('_', ' ').title()} vs {cat2.replace('_', ' ').title()}"  # IMPROVED
+                            
+                            df = con.execute(sql).df().fillna(0)
                     else:
                         # Fallback to bar chart
                         c_data["type"] = "bar"
@@ -568,6 +578,7 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                     
                     if len(available_cats) >= 2:
                         num_col = valid_num_cols[0] if valid_num_cols and valid_num_cols[0] != "COUNT(*)" else None
+                        
                         
                         try:
                             # Build multi-level flows
@@ -598,7 +609,7 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                                         HAVING COUNT(*) > 0
                                         ORDER BY 3 DESC
                                     """
-                                c_data["title"] = f"Flow: {cat1.title()} → {cat2.title()}"
+                                c_data["title"] = f"Root Cause Analysis: {cat1.replace('_', ' ').title()} → {cat2.replace('_', ' ').title()}"  # IMPROVED
                                 
                             elif len(available_cats) == 3:
                                 # 3-level: Cat1 -> Cat2 -> Cat3
@@ -623,7 +634,8 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                                             FROM final_view WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL GROUP BY 1, 2
                                         ) WHERE value > 0 ORDER BY value DESC
                                     """
-                                c_data["title"] = f"Flow: {cat1.title()} → {cat2.title()} → {cat3.title()}"
+                                metric_name = num_col.replace('_', ' ').title() if num_col else 'Volume'
+                                c_data["title"] = f"{metric_name} Flow: {cat1.replace('_', ' ').title()} → {cat2.replace('_', ' ').title()} → {cat3.replace('_', ' ').title()}"  # IMPROVED
                                 
                             else:  # 4+ levels
                                 # 4-level: Cat1 -> Cat2 -> Cat3 -> Cat4
@@ -654,7 +666,8 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                                             FROM final_view WHERE {cat3} IS NOT NULL AND {cat4} IS NOT NULL GROUP BY 1, 2
                                         ) WHERE value > 0 ORDER BY value DESC
                                     """
-                                c_data["title"] = f"Flow: {cat1.title()} → {cat2.title()} → {cat3.title()} → {cat4.title()}"
+                                metric_name = num_col.replace('_', ' ').title() if num_col else 'Volume'
+                                c_data["title"] = f"{metric_name} Decomposition: {cat1.replace('_', ' ').title()} → {cat2.replace('_', ' ').title()} → {cat3.replace('_', ' ').title()} → {cat4.replace('_', ' ').title()}"  # IMPROVED
                             
                             df = con.execute(sql).df()
                             
@@ -677,8 +690,10 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                         num_col = valid_num_cols[0] if valid_num_cols and valid_num_cols[0] != "COUNT(*)" else None
                         if num_col:
                             sql = f"SELECT CAST({col} AS DATE) as x, SUM({num_col}) as y FROM final_view GROUP BY 1 ORDER BY 1"
+                            c_data["title"] = f"{num_col.replace('_', ' ').title()} Trend by {col.replace('_', ' ').title()}"  # IMPROVED
                         else:
                             sql = f"SELECT CAST({col} AS DATE) as x, COUNT(*) as y FROM final_view GROUP BY 1 ORDER BY 1"
+                            c_data["title"] = f"Record Count Trend by {col.replace('_', ' ').title()}"  # IMPROVED
                         df = con.execute(sql).df().fillna(0)
                     else:
                         col_index = (i - 3) if i >= 3 else 0
@@ -687,8 +702,10 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                             num_col = valid_num_cols[0] if valid_num_cols and valid_num_cols[0] != "COUNT(*)" else None
                             if num_col:
                                 sql = f"SELECT {col} as x, SUM({num_col}) as y FROM final_view GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
+                                c_data["title"] = f"Top {col.replace('_', ' ').title()} by {num_col.replace('_', ' ').title()}"  # IMPROVED
                             else:
                                 sql = f"SELECT {col} as x, COUNT(*) as y FROM final_view GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
+                                c_data["title"] = f"Distribution by {col.replace('_', ' ').title()}"  # IMPROVED
                             df = con.execute(sql).df().fillna(0)
                             c_data["type"] = "bar"
             except:

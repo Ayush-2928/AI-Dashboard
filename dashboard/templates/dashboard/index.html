@@ -74,6 +74,40 @@
             background: rgba(59, 130, 246, 1);
             transform: scale(1.05);
         }
+
+        .chart-controls {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    z-index: 10;
+    display: flex;
+    gap: 6px;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.glass-panel:hover .chart-controls {
+    opacity: 1;
+}
+
+.control-btn {
+    background: rgba(30, 41, 59, 0.9);
+    color: #94a3b8;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 6px;
+    padding: 6px 8px;
+    cursor: pointer;
+    font-size: 14px;
+    transition: all 0.2s ease;
+    backdrop-filter: blur(10px);
+}
+
+.control-btn:hover {
+    background: rgba(59, 130, 246, 0.8);
+    color: white;
+    border-color: #3b82f6;
+    transform: scale(1.1);
+}
         
         .kpi-card {
             background: linear-gradient(145deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.7));
@@ -722,7 +756,7 @@
                 paper_bgcolor: 'rgba(0,0,0,0)',
                 plot_bgcolor: 'rgba(0,0,0,0)',
                 font: { color: '#94a3b8', size: isModal ? 12 : 10, family: 'Inter' },
-                margin: isModal ? { t: 50, l: 60, r: 40, b: 60 } : { t: 30, l: 45, r: 15, b: 35 },
+                margin: isModal ? { t: 50, l: 70, r: 40, b: 100 } : { t: 35, l: 60, r: 20, b: 70 },  // INCREASED margins significantly
                 autosize: true,
                 dragmode: isModal ? 'pan' : false
             };
@@ -807,6 +841,19 @@ else if (chart.type === 'sunburst') {
                 trace.fillcolor = color + '15'; 
                 trace.marker = { size: isModal ? 8 : 6, color: color };
             }
+
+            else if (chart.type === 'scatter') {
+    trace.type = 'scatter';
+    trace.mode = 'markers'; 
+    trace.x = chart.x;
+    trace.y = chart.y;
+    trace.marker = { 
+        size: isModal ? 10 : 7, 
+        color: color,
+        opacity: 0.7,
+        line: { color: 'white', width: 1 }
+    };
+}
             else {
                 trace.type = 'bar';
                 trace.x = chart.x;
@@ -820,26 +867,68 @@ else if (chart.type === 'sunburst') {
                 scrollZoom: isModal,
                 displaylogo: false
             };
+            // Format x-axis based on chart type and data
+let xaxisConfig = {
+    title: chart.xlabel, 
+    showgrid: false, 
+    tickfont: { size: isModal ? 11 : 8 },
+    automargin: true
+};
+
+// Special handling for different chart types
+if (chart.type === 'bar' && chart.x && chart.x.length > 10) {
+    // Many categories: rotate and limit ticks
+    xaxisConfig.tickangle = -45;
+    xaxisConfig.tickmode = 'linear';
+    xaxisConfig.tick0 = 0;
+    xaxisConfig.dtick = Math.ceil(chart.x.length / (isModal ? 15 : 8));
+} else if (chart.type === 'line') {
+    // Time series: format dates nicely
+    xaxisConfig.tickangle = -45;
+    xaxisConfig.tickformat = '%b %Y';  // "Jan 2023" format
+    xaxisConfig.nticks = isModal ? 12 : 6;
+} else if (chart.type === 'heatmap') {
+    // Heatmap: smaller font, no rotation needed
+    xaxisConfig.tickfont.size = isModal ? 10 : 7;
+    xaxisConfig.tickangle = 0;
+} else {
+    // Default: rotate if more than 5 items
+    xaxisConfig.tickangle = (chart.x && chart.x.length > 5) ? -45 : 0;
+}
 
             // Set layout based on chart type
-            let finalLayout = {...commonLayout};
-            
-            if (chart.type === 'sunburst' || chart.type === 'pie'|| chart.type === 'sankey') {
+// Set layout based on chart type
+let finalLayout = {...commonLayout};
+
+if (chart.type === 'sankey') {
+    // Sankey needs minimal margins - no axes
+    finalLayout = {
+        paper_bgcolor: 'rgba(0,0,0,0)',
+        plot_bgcolor: 'rgba(0,0,0,0)',
+        font: { color: '#94a3b8', size: isModal ? 12 : 10, family: 'Inter' },
+        margin: isModal ? { t: 50, l: 20, r: 20, b: 20 } : { t: 35, l: 10, r: 10, b: 10 },  // MINIMAL margins
+        title: isModal ? { text: chart.title, font: { color: 'white', size: 18 } } : { text: chart.title, font: { color: 'white', size: 12 }, y: 0.98 },
+        showlegend: false,
+        autosize: true,
+        dragmode: isModal ? 'pan' : false
+    };
+} else if (chart.type === 'sunburst' || chart.type === 'pie') {
+    // Sunburst/Pie also don't need axis margins
+    finalLayout = {
+        paper_bgcolor: 'rgba(0,0,0,0)',
+        plot_bgcolor: 'rgba(0,0,0,0)',
+        font: { color: '#94a3b8', size: isModal ? 12 : 10, family: 'Inter' },
+        margin: isModal ? { t: 50, l: 40, r: 40, b: 40 } : { t: 35, l: 20, r: 20, b: 20 },  // MODERATE margins
+        title: isModal ? { text: chart.title, font: { color: 'white', size: 18 } } : { text: chart.title, font: { color: 'white', size: 12 }, y: 0.98 },
+        showlegend: false,
+        autosize: true,
+        dragmode: isModal ? 'pan' : false
+    };
+} else {
                 finalLayout = {
                     ...commonLayout,
                     title: isModal ? { text: chart.title, font: { color: 'white', size: 18 } } : { text: chart.title, font: { color: 'white', size: 12 }, y: 0.98 },
-                    showlegend: false
-                };
-            } else {
-                finalLayout = {
-                    ...commonLayout,
-                    title: isModal ? { text: chart.title, font: { color: 'white', size: 18 } } : { text: chart.title, font: { color: 'white', size: 12 }, y: 0.98 },
-                    xaxis: { 
-                        title: chart.xlabel, 
-                        showgrid: false, 
-                        tickfont: { size: isModal ? 12 : 9 },
-                        automargin: true
-                    },
+                    xaxis: xaxisConfig,
                     yaxis: { 
                         title: chart.ylabel, 
                         showgrid: true, 
@@ -852,6 +941,96 @@ else if (chart.type === 'sunburst') {
 
             Plotly.newPlot(container, [trace], finalLayout, config);
         }
+
+        function swapAxes(chartId) {
+    const chart = currentData.charts.find(c => c.id === chartId);
+    if (!chart) return;
+    
+    // Swap x and y data
+    [chart.x, chart.y] = [chart.y, chart.x];
+    [chart.xlabel, chart.ylabel] = [chart.ylabel, chart.xlabel];
+    
+    // Re-render the chart
+    const el = document.getElementById(chartId);
+    const color = currentData.theme.color || '#3b82f6';
+    
+    // Clear and re-render
+    el.innerHTML = `
+        <button class="expand-btn" onclick="expandChart('${chartId}')">🔍 Expand</button>
+        <div class="chart-controls">
+            <button class="control-btn" onclick="swapAxes('${chartId}')" title="Swap X/Y Axes">🔄</button>
+            <button class="control-btn" onclick="changeChartType('${chartId}')" title="Toggle Chart Type">📊</button>
+            <button class="control-btn" onclick="sortChart('${chartId}')" title="Sort Data">⬆️</button>
+        </div>
+    `;
+    
+    renderSingleChart(el, chart, color, false);
+}
+
+function changeChartType(chartId) {
+    const chart = currentData.charts.find(c => c.id === chartId);
+    if (!chart) return;
+    
+    // Cycle through chart types
+    const typeMap = {
+        'bar': 'line',
+        'line': 'scatter',
+        'scatter': 'bar'
+    };
+    
+    chart.type = typeMap[chart.type] || 'bar';
+    
+    // Re-render
+    const el = document.getElementById(chartId);
+    const color = currentData.theme.color || '#3b82f6';
+    
+    el.innerHTML = `
+        <button class="expand-btn" onclick="expandChart('${chartId}')">🔍 Expand</button>
+        <div class="chart-controls">
+            <button class="control-btn" onclick="swapAxes('${chartId}')" title="Swap X/Y Axes">🔄</button>
+            <button class="control-btn" onclick="changeChartType('${chartId}')" title="Toggle Chart Type">📊</button>
+            <button class="control-btn" onclick="sortChart('${chartId}')" title="Sort Data">⬆️</button>
+        </div>
+    `;
+    
+    renderSingleChart(el, chart, color, false);
+}
+
+function sortChart(chartId) {
+    const chart = currentData.charts.find(c => c.id === chartId);
+    if (!chart) return;
+    
+    // Toggle sort direction
+    chart.sortDirection = chart.sortDirection === 'asc' ? 'desc' : 'asc';
+    
+    // Sort data
+    const combined = chart.x.map((x, i) => ({ x, y: chart.y[i] }));
+    combined.sort((a, b) => {
+        if (chart.sortDirection === 'asc') {
+            return a.y - b.y;
+        } else {
+            return b.y - a.y;
+        }
+    });
+    
+    chart.x = combined.map(item => item.x);
+    chart.y = combined.map(item => item.y);
+    
+    // Re-render
+    const el = document.getElementById(chartId);
+    const color = currentData.theme.color || '#3b82f6';
+    
+    el.innerHTML = `
+        <button class="expand-btn" onclick="expandChart('${chartId}')">🔍 Expand</button>
+        <div class="chart-controls">
+            <button class="control-btn" onclick="swapAxes('${chartId}')" title="Swap X/Y Axes">🔄</button>
+            <button class="control-btn" onclick="changeChartType('${chartId}')" title="Toggle Chart Type">📊</button>
+            <button class="control-btn" onclick="sortChart('${chartId}')" title="Sort Data">⬆️</button>
+        </div>
+    `;
+    
+    renderSingleChart(el, chart, color, false);
+}
 
         function renderDashboard(data) {
             document.querySelectorAll('.glass-panel').forEach(el => el.style.opacity = '1');
@@ -982,27 +1161,45 @@ else if (chart.type === 'sunburst') {
             const chartIds = ['chart_0', 'chart_1', 'chart_2', 'chart_3', 'chart_4'];
 
             data.charts.forEach((c, i) => {
-                if (i >= chartIds.length) return;
-                const id = chartIds[i];
-                const el = document.getElementById(id);
-                
-                console.log(`Rendering chart ${i}:`, c.type, c);
-                
-                if ((!c.x || c.x.length === 0) && (!c.labels || c.labels.length === 0) && (!c.source || c.source.length === 0)) {
-                    el.innerHTML = `
-                        <div class="absolute inset-0 flex flex-col items-center justify-center text-slate-600">
-                            <div class="text-4xl mb-2">🔭</div>
-                            <span class="text-xs font-mono opacity-50">No Data Available</span>
-                        </div>
-                        <div class="absolute top-3 left-4 text-xs font-bold text-slate-400">${c.title}</div>
-                    `;
-                    return;
-                }
-                
-                el.innerHTML = `<button class="expand-btn" onclick="expandChart('${c.id}')">🔍 Expand</button>`;
-                
-                renderSingleChart(el, c, color, false);
-            });
+    if (i >= chartIds.length) return;
+    const id = chartIds[i];
+    const el = document.getElementById(id);
+    
+    console.log(`Rendering chart ${i}:`, c.type, c);
+    
+    if ((!c.x || c.x.length === 0) && (!c.labels || c.labels.length === 0) && (!c.source || c.source.length === 0)) {
+        el.innerHTML = `
+            <div class="absolute inset-0 flex flex-col items-center justify-center text-slate-600">
+                <div class="text-4xl mb-2">🔭</div>
+                <span class="text-xs font-mono opacity-50">No Data Available</span>
+            </div>
+            <div class="absolute top-3 left-4 text-xs font-bold text-slate-400">${c.title}</div>
+        `;
+        return;
+    }
+    
+    // ADD CONTROL BUTTONS (not for Sankey/Sunburst/Pie)
+    const showControls = !['sankey', 'sunburst', 'pie'].includes(c.type);
+    
+    el.innerHTML = `
+        <button class="expand-btn" onclick="expandChart('${c.id}')">🔍 Expand</button>
+        ${showControls ? `
+            <div class="chart-controls">
+                <button class="control-btn" onclick="swapAxes('${c.id}')" title="Swap X/Y Axes">
+                    🔄
+                </button>
+                <button class="control-btn" onclick="changeChartType('${c.id}')" title="Toggle Chart Type">
+                    📊
+                </button>
+                <button class="control-btn" onclick="sortChart('${c.id}')" title="Sort Data">
+                    ⬆️
+                </button>
+            </div>
+        ` : ''}
+    `;
+    
+    renderSingleChart(el, c, color, false);
+});
         }
 
         function adjustColor(color, amount) {
