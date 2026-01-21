@@ -80,7 +80,7 @@ def generate_viz_config(master_schema_context, forced_domain=None):
     **MANDATORY CHART RULES**:
     - **Chart 0 (Line/Trend)**: MUST be a trend over time. SQL: `SELECT CAST(date_col AS DATE) as x, SUM(numeric_col) as y FROM master_view GROUP BY 1 ORDER BY 1`
     - **Chart 1 (Heatmap)**: If you have TWO categorical dimensions and a numeric value, create a heatmap. SQL: `SELECT cat1 as x, cat2 as y, SUM(value) as z FROM master_view GROUP BY 1,2`. Otherwise, make it a bar chart.
-    - **Chart 2 (Sankey/Decomposition)**: MUST be a Sankey diagram for root cause analysis. SQL should return source, target, and value columns showing flow from one category to another. Use 2-3 categorical levels.
+    - **Chart 2 (Sankey/Decomposition)**: MUST be a multi-level Sankey diagram showing 3-4 categorical hierarchies for deep root cause analysis. SQL should UNION ALL multiple level connections: Level1→Level2, Level2→Level3, Level3→Level4.
     - **Charts 3-5**: Choose the BEST visualization (line for trends, bar for categorical comparisons) based on the data
     - Use LINE charts when showing trends over time periods
     - Use BAR charts when comparing categories or showing rankings
@@ -562,59 +562,114 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                             sql = f"SELECT {col} as x, COUNT(*) as y FROM final_view GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
                             df = con.execute(sql).df().fillna(0)
                 
-                elif i == 2 and chart["type"] == "sankey":  # Sankey decomposition chart
-                    if len(valid_text_cols) >= 2:
-                        cat1, cat2 = valid_text_cols[0], valid_text_cols[1]
+                elif i == 2 and chart["type"] == "sankey":  # Multi-level Sankey
+                    # Try to get 3-4 categorical columns for deep decomposition
+                    available_cats = valid_text_cols[:4] if len(valid_text_cols) >= 4 else valid_text_cols[:3] if len(valid_text_cols) >= 3 else valid_text_cols[:2]
+                    
+                    if len(available_cats) >= 2:
                         num_col = valid_num_cols[0] if valid_num_cols and valid_num_cols[0] != "COUNT(*)" else None
                         
                         try:
-                            if num_col:
-                                sql = f"""
-                                    SELECT 
-                                        CAST({cat1} AS VARCHAR) as source, 
-                                        CAST({cat2} AS VARCHAR) as target, 
-                                        SUM({num_col}) as value 
-                                    FROM final_view 
-                                    WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL 
-                                    GROUP BY 1, 2
-                                    HAVING SUM({num_col}) > 0
-                                    ORDER BY 3 DESC
-                                """
-                            else:
-                                sql = f"""
-                                    SELECT 
-                                        CAST({cat1} AS VARCHAR) as source, 
-                                        CAST({cat2} AS VARCHAR) as target, 
-                                        CAST(COUNT(*) AS DOUBLE) as value 
-                                    FROM final_view 
-                                    WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL 
-                                    GROUP BY 1, 2
-                                    HAVING COUNT(*) > 0
-                                    ORDER BY 3 DESC
-                                """
+                            # Build multi-level flows
+                            if len(available_cats) == 2:
+                                # 2-level: Cat1 -> Cat2
+                                cat1, cat2 = available_cats[0], available_cats[1]
+                                if num_col:
+                                    sql = f"""
+                                        SELECT 
+                                            CAST({cat1} AS VARCHAR) as source, 
+                                            CAST({cat2} AS VARCHAR) as target, 
+                                            SUM({num_col}) as value 
+                                        FROM final_view 
+                                        WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL 
+                                        GROUP BY 1, 2
+                                        HAVING SUM({num_col}) > 0
+                                        ORDER BY 3 DESC
+                                    """
+                                else:
+                                    sql = f"""
+                                        SELECT 
+                                            CAST({cat1} AS VARCHAR) as source, 
+                                            CAST({cat2} AS VARCHAR) as target, 
+                                            CAST(COUNT(*) AS DOUBLE) as value 
+                                        FROM final_view 
+                                        WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL 
+                                        GROUP BY 1, 2
+                                        HAVING COUNT(*) > 0
+                                        ORDER BY 3 DESC
+                                    """
+                                c_data["title"] = f"Flow: {cat1.title()} → {cat2.title()}"
+                                
+                            elif len(available_cats) == 3:
+                                # 3-level: Cat1 -> Cat2 -> Cat3
+                                cat1, cat2, cat3 = available_cats[0], available_cats[1], available_cats[2]
+                                if num_col:
+                                    sql = f"""
+                                        SELECT source, target, value FROM (
+                                            SELECT CAST({cat1} AS VARCHAR) as source, CAST({cat2} AS VARCHAR) as target, SUM({num_col}) as value 
+                                            FROM final_view WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL GROUP BY 1, 2
+                                            UNION ALL
+                                            SELECT CAST({cat2} AS VARCHAR) as source, CAST({cat3} AS VARCHAR) as target, SUM({num_col}) as value 
+                                            FROM final_view WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL GROUP BY 1, 2
+                                        ) WHERE value > 0 ORDER BY value DESC
+                                    """
+                                else:
+                                    sql = f"""
+                                        SELECT source, target, value FROM (
+                                            SELECT CAST({cat1} AS VARCHAR) as source, CAST({cat2} AS VARCHAR) as target, CAST(COUNT(*) AS DOUBLE) as value 
+                                            FROM final_view WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL GROUP BY 1, 2
+                                            UNION ALL
+                                            SELECT CAST({cat2} AS VARCHAR) as source, CAST({cat3} AS VARCHAR) as target, CAST(COUNT(*) AS DOUBLE) as value 
+                                            FROM final_view WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL GROUP BY 1, 2
+                                        ) WHERE value > 0 ORDER BY value DESC
+                                    """
+                                c_data["title"] = f"Flow: {cat1.title()} → {cat2.title()} → {cat3.title()}"
+                                
+                            else:  # 4+ levels
+                                # 4-level: Cat1 -> Cat2 -> Cat3 -> Cat4
+                                cat1, cat2, cat3, cat4 = available_cats[0], available_cats[1], available_cats[2], available_cats[3]
+                                if num_col:
+                                    sql = f"""
+                                        SELECT source, target, value FROM (
+                                            SELECT CAST({cat1} AS VARCHAR) as source, CAST({cat2} AS VARCHAR) as target, SUM({num_col}) as value 
+                                            FROM final_view WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL GROUP BY 1, 2
+                                            UNION ALL
+                                            SELECT CAST({cat2} AS VARCHAR) as source, CAST({cat3} AS VARCHAR) as target, SUM({num_col}) as value 
+                                            FROM final_view WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL GROUP BY 1, 2
+                                            UNION ALL
+                                            SELECT CAST({cat3} AS VARCHAR) as source, CAST({cat4} AS VARCHAR) as target, SUM({num_col}) as value 
+                                            FROM final_view WHERE {cat3} IS NOT NULL AND {cat4} IS NOT NULL GROUP BY 1, 2
+                                        ) WHERE value > 0 ORDER BY value DESC
+                                    """
+                                else:
+                                    sql = f"""
+                                        SELECT source, target, value FROM (
+                                            SELECT CAST({cat1} AS VARCHAR) as source, CAST({cat2} AS VARCHAR) as target, CAST(COUNT(*) AS DOUBLE) as value 
+                                            FROM final_view WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL GROUP BY 1, 2
+                                            UNION ALL
+                                            SELECT CAST({cat2} AS VARCHAR) as source, CAST({cat3} AS VARCHAR) as target, CAST(COUNT(*) AS DOUBLE) as value 
+                                            FROM final_view WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL GROUP BY 1, 2
+                                            UNION ALL
+                                            SELECT CAST({cat3} AS VARCHAR) as source, CAST({cat4} AS VARCHAR) as target, CAST(COUNT(*) AS DOUBLE) as value 
+                                            FROM final_view WHERE {cat3} IS NOT NULL AND {cat4} IS NOT NULL GROUP BY 1, 2
+                                        ) WHERE value > 0 ORDER BY value DESC
+                                    """
+                                c_data["title"] = f"Flow: {cat1.title()} → {cat2.title()} → {cat3.title()} → {cat4.title()}"
                             
                             df = con.execute(sql).df()
                             
                             if not df.empty and len(df) >= 2:
-                                c_data["title"] = f"Root Cause: {cat1.title()} → {cat2.title()}"
                                 c_data["type"] = "sankey"
-                                log.append(f"✅ Sankey chart created: {len(df)} flows between {cat1} and {cat2}")
+                                log.append(f"✅ Multi-level Sankey created: {len(df)} flows across {len(available_cats)} levels")
                             else:
                                 raise Exception(f"Insufficient data for sankey: {len(df) if not df.empty else 0} rows")
+                                
                         except Exception as e:
                             log.append(f"⚠️ Sankey failed: {str(e)}, falling back to bar")
-                            sql = f"SELECT {cat1} as x, COUNT(*) as y FROM final_view WHERE {cat1} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
+                            sql = f"SELECT {available_cats[0]} as x, COUNT(*) as y FROM final_view WHERE {available_cats[0]} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
                             df = con.execute(sql).df().fillna(0)
                             c_data["type"] = "bar"
-                            c_data["title"] = f"Distribution by {cat1.title()}"
-                    else:
-                        log.append(f"⚠️ Not enough categorical columns for sankey ({len(valid_text_cols)} found), using bar")
-                        col = valid_text_cols[0] if valid_text_cols else (any_text_cols[0] if any_text_cols else None)
-                        if col:
-                            sql = f"SELECT {col} as x, COUNT(*) as y FROM final_view WHERE {col} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
-                            df = con.execute(sql).df().fillna(0)
-                            c_data["type"] = "bar"
-                            c_data["title"] = f"Distribution by {col.title()}"
+                            c_data["title"] = f"Distribution by {available_cats[0].title()}"
                 
                 else:  # Other charts
                     if chart["type"] == "line" and valid_date_cols:
