@@ -344,6 +344,25 @@
             filter: invert(1);
             cursor: pointer;
         }
+        .sankey-hint {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(59, 130, 246, 0.8);
+    color: white;
+    padding: 4px 12px;
+    border-radius: 12px;
+    font-size: 10px;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    pointer-events: none;
+    z-index: 5;
+}
+
+.glass-panel:hover .sankey-hint {
+    opacity: 1;
+}
     </style>
 </head>
 <body>
@@ -525,9 +544,48 @@
                 data.kpis.forEach((kpi, idx) => {
                     console.log(`KPI ${idx} (${kpi.label}):`, kpi.sparkline);
                 });
+      // ... inside processFile function ...
                 
-                currentData = data;
+                // 1. SAVE ORIGINAL DATA (Critical for filtering to work)
+                data.charts.forEach(chart => {
+                    chart.original = {
+                        x: chart.x ? [...chart.x] : [],
+                        y: chart.y ? [...chart.y] : [],
+                        z: chart.z ? [...chart.z] : [],
+                        source: chart.source ? [...chart.source] : [],
+                        target: chart.target ? [...chart.target] : [],
+                        value: chart.value ? [...chart.value] : [],
+                        level: chart.level ? [...chart.level] : [], // critical for sankey
+                        type: chart.type,
+                        xlabel: chart.xlabel,
+                        ylabel: chart.ylabel,
+                        title: chart.title
+                    };
+                    
+                    // Initialize Sankey state
+                    // Initialize Sankey state
+if (chart.type === 'sankey') {
+    chart.expandedNodes = [];
+    
+    // Auto-expand ALL levels (1, 2, 3) initially
+    const uniqueSources = new Set();
+    if (chart.level && chart.source) {
+        chart.source.forEach((src, i) => {
+            const level = parseInt(chart.level[i]);
+            if (level >= 1 && level <= 3) {
+                uniqueSources.add(src);
+            }
+        });
+        chart.expandedNodes = Array.from(uniqueSources);
+        console.log('🔼 Auto-expanded all 3 levels:', chart.expandedNodes);
+    }
+}
+                });
+
+                currentData = data; // Assign to global variable
                 renderDashboard(data);
+                
+                // ... rest of catch block ...
             } catch (e) { 
                 alert("❌ Error: " + e.message); 
                 location.reload(); 
@@ -753,42 +811,127 @@
 
         function renderSingleChart(container, chart, color, isModal = false) {
             const commonLayout = {
-                paper_bgcolor: 'rgba(0,0,0,0)',
-                plot_bgcolor: 'rgba(0,0,0,0)',
-                font: { color: '#94a3b8', size: isModal ? 12 : 10, family: 'Inter' },
-                margin: isModal ? { t: 50, l: 70, r: 40, b: 100 } : { t: 35, l: 60, r: 20, b: 70 },  // INCREASED margins significantly
-                autosize: true,
-                dragmode: isModal ? 'pan' : false
-            };
+    paper_bgcolor: 'rgba(0,0,0,0)',
+    plot_bgcolor: 'rgba(0,0,0,0)',
+    font: { color: '#94a3b8', size: isModal ? 12 : 10, family: 'Inter' },
+    margin: isModal ? { t: 50, l: 70, r: 40, b: 100 } : { t: 28, l: 35, r: 8, b: 35 },  // MINIMAL margins
+    autosize: true,
+    dragmode: isModal ? 'pan' : false
+};
 
             let trace = { marker: { color: color } };
 
             if (chart.type === 'sankey') {
-    // Build unique node list from source and target
-    const allNodes = [...new Set([...chart.source, ...chart.target])];
+    // Initialize expandedNodes ONCE with all 3 levels
+    if (!chart.expandedNodes || chart.expandedNodes.length === 0) {
+        chart.expandedNodes = [];
+        const uniqueSources = new Set();
+        
+        if (chart.level && chart.source) {
+            chart.source.forEach((src, i) => {
+                const level = parseInt(chart.level[i]);
+                if (level >= 1 && level <= 3) {
+                    uniqueSources.add(src);
+                }
+            });
+            chart.expandedNodes = Array.from(uniqueSources);
+        }
+    }
+    
+    // Filter flows based on expanded nodes
+    let filteredSource = [];
+    let filteredTarget = [];
+    let filteredValue = [];
+    
+    chart.source.forEach((source, idx) => {
+        const level = chart.level && chart.level[idx] !== undefined ? parseInt(chart.level[idx]) : 1;
+        const target = chart.target[idx];
+        
+        // Show flow if source is expanded
+        if (chart.expandedNodes.includes(source)) {
+            filteredSource.push(source);
+            filteredTarget.push(target);
+            filteredValue.push(chart.value[idx]);
+        }
+    });
+    
+    // Calculate FIXED node positions (do this ONCE and store)
+    if (!chart.nodePositions || Object.keys(chart.nodePositions).length === 0) {
+        chart.nodePositions = {};
+        const allNodes = [...new Set([...chart.source, ...chart.target])];
+        
+        // Assign level to each node
+        allNodes.forEach(node => {
+            let nodeLevel = 4; // Default
+            
+            chart.source.forEach((src, idx) => {
+                const flowLevel = parseInt(chart.level[idx] || 1);
+                if (src === node) nodeLevel = Math.min(nodeLevel, flowLevel);
+                if (chart.target[idx] === node) nodeLevel = Math.min(nodeLevel, flowLevel + 1);
+            });
+            
+            chart.nodePositions[node] = { level: nodeLevel };
+        });
+        
+        // Group nodes by level
+        const nodesByLevel = {};
+        allNodes.forEach(node => {
+            const level = chart.nodePositions[node].level;
+            if (!nodesByLevel[level]) nodesByLevel[level] = [];
+            nodesByLevel[level].push(node);
+        });
+        
+        // Assign Y positions within each level (evenly distributed)
+        Object.keys(nodesByLevel).forEach(level => {
+            const nodesAtLevel = nodesByLevel[level];
+            nodesAtLevel.forEach((node, idx) => {
+                if (nodesAtLevel.length === 1) {
+                    chart.nodePositions[node].y = 0.5;
+                } else {
+                    chart.nodePositions[node].y = 0.1 + (idx * 0.8) / (nodesAtLevel.length - 1);
+                }
+            });
+        });
+    }
+    
+    // Build visible node list
+    const allNodes = [...new Set([...filteredSource, ...filteredTarget])];
     const nodeIndices = {};
     allNodes.forEach((node, idx) => { nodeIndices[node] = idx; });
     
     trace.type = 'sankey';
     trace.node = {
-        pad: 15,
-        thickness: 20,
+        pad: isModal ? 15 : 10,
+        thickness: isModal ? 20 : 15,
         line: { color: '#0f172a', width: 1 },
         label: allNodes,
         color: allNodes.map((_, i) => {
             const baseHue = parseInt(color.slice(1, 3), 16);
             return `hsl(${(baseHue + i * 25) % 360}, 70%, 55%)`;
+        }),
+        customdata: allNodes,
+        hovertemplate: '<b>%{label}</b><br>Click to expand/collapse<extra></extra>',
+        // Use FIXED positions
+        x: allNodes.map(node => {
+            const storedLevel = chart.nodePositions[node]?.level || 3; // Change default if needed
+            // CHANGE HERE: Divide by 2 instead of 3 to force Level 3 to the far right (1.0)
+            return (storedLevel - 1) / 2; 
+        }),
+        y: allNodes.map(node => {
+            return chart.nodePositions[node]?.y || 0.5;
         })
     };
+    
     trace.link = {
-        source: chart.source.map(s => nodeIndices[s]),
-        target: chart.target.map(t => nodeIndices[t]),
-        value: chart.value,
-        color: chart.value.map(() => 'rgba(100, 116, 139, 0.4)')
+        source: filteredSource.map(s => nodeIndices[s]),
+        target: filteredTarget.map(t => nodeIndices[t]),
+        value: filteredValue,
+        color: filteredValue.map(() => 'rgba(100, 116, 139, 0.4)')
     };
     trace.orientation = 'h';
     trace.textfont = { size: isModal ? 12 : 10 };
 }
+
 else if (chart.type === 'sunburst') {
     // Keep sunburst code as fallback
     trace.type = 'sunburst';
@@ -925,22 +1068,106 @@ if (chart.type === 'sankey') {
         dragmode: isModal ? 'pan' : false
     };
 } else {
-                finalLayout = {
-                    ...commonLayout,
-                    title: isModal ? { text: chart.title, font: { color: 'white', size: 18 } } : { text: chart.title, font: { color: 'white', size: 12 }, y: 0.98 },
-                    xaxis: xaxisConfig,
-                    yaxis: { 
-                        title: chart.ylabel, 
-                        showgrid: true, 
-                        gridcolor: '#33415530', 
-                        tickfont: { size: isModal ? 12 : 9 },
-                        automargin: true
-                    }
-                };
-            }
+    finalLayout = {
+        ...commonLayout,
+        title: isModal ? { text: chart.title, font: { color: 'white', size: 18 } } : { text: chart.title, font: { color: 'white', size: 12 }, y: 0.98 },
+        xaxis: { 
+    title: isModal ? chart.xlabel : '',
+    showgrid: false, 
+    tickfont: { size: isModal ? 11 : 7 },  // Smaller font
+    automargin: true,
+    tickangle: isModal ? -45 : 0,  // NO tilt in small view, tilt in modal
+    tickmode: 'auto',
+    nticks: isModal ? 15 : 6  // Fewer ticks to prevent overlap
+},
+yaxis: { 
+    title: isModal ? chart.ylabel : '',
+    showgrid: true, 
+    gridcolor: '#33415530', 
+    tickfont: { size: isModal ? 12 : 8 },  // Smaller font
+    automargin: true,
+    fixedrange: !isModal  // Prevent zoom in small view for stability
+}
+    };
+}
 
-            Plotly.newPlot(container, [trace], finalLayout, config);
+Plotly.newPlot(container, [trace], finalLayout, config).then(() => {
+    console.log('✅ Plotly chart rendered');
+    console.log('Chart type:', chart.type);
+    console.log('isModal:', isModal);
+    console.log('Container:', container);
+    
+    // ADD: Click handler for Sankey nodes
+    if (chart.type === 'sankey') {
+        console.log('🎯 Attaching click handler to Sankey  (isModal:', isModal, ')');
+  
+        let currentHoveredNode = null;
+    let lastHoveredNode = null;  // Keep track of the last hovered node
+    
+    container.on('plotly_hover', function(data) {
+    const point = data.points[0];
+    if (point && point.label && point.label !== '') {
+        currentHoveredNode = point.label;
+        lastHoveredNode = point.label;
+        console.log('🔍 Hovering over node:', currentHoveredNode);
+        container.style.cursor = 'pointer';
+    }
+});
+
+container.on('plotly_unhover', function() {
+    currentHoveredNode = null;
+    container.style.cursor = 'default';
+});
+
+container.addEventListener('mousedown', function(e) {
+    const nodeToClick = currentHoveredNode || lastHoveredNode;
+    
+    if (!nodeToClick) return;
+    
+    console.log('✅ Click on:', nodeToClick);
+    
+    if (!chart.expandedNodes) chart.expandedNodes = [];
+    
+    const idx = chart.expandedNodes.indexOf(nodeToClick);
+    
+    if (idx > -1) {
+        // COLLAPSE this node only
+        chart.expandedNodes.splice(idx, 1);
+        console.log('🔽 Collapsed', nodeToClick);
+    } else {
+        // EXPAND this node only
+        chart.expandedNodes.push(nodeToClick);
+        console.log('🔼 Expanded', nodeToClick);
+    }
+    
+    // Prevent multiple rapid clicks
+    container.style.pointerEvents = 'none';
+    
+    lastHoveredNode = null;
+    currentHoveredNode = null;
+    
+    // Re-render with debounce
+    setTimeout(() => {
+        if (isModal) {
+            container.innerHTML = '';
+            renderSingleChart(container, chart, currentData.theme.color || '#3b82f6', true);
+        } else {
+            const el = document.getElementById(chart.id);
+            el.innerHTML = `<button class="expand-btn" onclick="expandChart('${chart.id}')">🔍 Expand</button>`;
+            renderSingleChart(el, chart, currentData.theme.color || '#3b82f6', false);
         }
+        
+        // Re-enable clicks after render
+        setTimeout(() => {
+            container.style.pointerEvents = 'auto';
+        }, 100);
+    }, 50);
+}, { once: false }); // Remove 'once' to allow multiple clicks
+
+    }
+});
+        }
+
 
         function swapAxes(chartId) {
     const chart = currentData.charts.find(c => c.id === chartId);
@@ -956,14 +1183,14 @@ if (chart.type === 'sankey') {
     
     // Clear and re-render
     el.innerHTML = `
-        <button class="expand-btn" onclick="expandChart('${chartId}')">🔍 Expand</button>
-        <div class="chart-controls">
-            <button class="control-btn" onclick="swapAxes('${chartId}')" title="Swap X/Y Axes">🔄</button>
-            <button class="control-btn" onclick="changeChartType('${chartId}')" title="Toggle Chart Type">📊</button>
-            <button class="control-btn" onclick="sortChart('${chartId}')" title="Sort Data">⬆️</button>
-        </div>
-    `;
-    
+    <button class="expand-btn" onclick="expandChart('${chartId}')">🔍 Expand</button>
+    <div class="chart-controls">
+        <button class="control-btn" onclick="swapAxes('${chartId}')" title="Swap X/Y Axes">🔄</button>
+        <button class="control-btn" onclick="changeChartType('${chartId}')" title="Toggle Chart Type">📊</button>
+        <button class="control-btn" onclick="sortChart('${chartId}')" title="Sort Data">⬆️</button>
+        <button class="control-btn" onclick="resetChart('${chartId}')" title="Reset Chart">↩️</button>
+    </div>
+`;
     renderSingleChart(el, chart, color, false);
 }
 
@@ -985,13 +1212,14 @@ function changeChartType(chartId) {
     const color = currentData.theme.color || '#3b82f6';
     
     el.innerHTML = `
-        <button class="expand-btn" onclick="expandChart('${chartId}')">🔍 Expand</button>
-        <div class="chart-controls">
-            <button class="control-btn" onclick="swapAxes('${chartId}')" title="Swap X/Y Axes">🔄</button>
-            <button class="control-btn" onclick="changeChartType('${chartId}')" title="Toggle Chart Type">📊</button>
-            <button class="control-btn" onclick="sortChart('${chartId}')" title="Sort Data">⬆️</button>
-        </div>
-    `;
+    <button class="expand-btn" onclick="expandChart('${chartId}')">🔍 Expand</button>
+    <div class="chart-controls">
+        <button class="control-btn" onclick="swapAxes('${chartId}')" title="Swap X/Y Axes">🔄</button>
+        <button class="control-btn" onclick="changeChartType('${chartId}')" title="Toggle Chart Type">📊</button>
+        <button class="control-btn" onclick="sortChart('${chartId}')" title="Sort Data">⬆️</button>
+        <button class="control-btn" onclick="resetChart('${chartId}')" title="Reset Chart">↩️</button>
+    </div>
+`;
     
     renderSingleChart(el, chart, color, false);
 }
@@ -1021,13 +1249,47 @@ function sortChart(chartId) {
     const color = currentData.theme.color || '#3b82f6';
     
     el.innerHTML = `
-        <button class="expand-btn" onclick="expandChart('${chartId}')">🔍 Expand</button>
-        <div class="chart-controls">
-            <button class="control-btn" onclick="swapAxes('${chartId}')" title="Swap X/Y Axes">🔄</button>
-            <button class="control-btn" onclick="changeChartType('${chartId}')" title="Toggle Chart Type">📊</button>
-            <button class="control-btn" onclick="sortChart('${chartId}')" title="Sort Data">⬆️</button>
-        </div>
-    `;
+    <button class="expand-btn" onclick="expandChart('${chartId}')">🔍 Expand</button>
+    <div class="chart-controls">
+        <button class="control-btn" onclick="swapAxes('${chartId}')" title="Swap X/Y Axes">🔄</button>
+        <button class="control-btn" onclick="changeChartType('${chartId}')" title="Toggle Chart Type">📊</button>
+        <button class="control-btn" onclick="sortChart('${chartId}')" title="Sort Data">⬆️</button>
+        <button class="control-btn" onclick="resetChart('${chartId}')" title="Reset Chart">↩️</button>
+    </div>
+`;
+renderSingleChart(el, chart, color, false);
+}
+    function resetChart(chartId) {
+    const chart = currentData.charts.find(c => c.id === chartId);
+    if (!chart || !chart.original) return;
+    
+    // Restore original data
+    chart.x = [...chart.original.x];
+    chart.y = [...chart.original.y];
+    chart.z = chart.original.z ? [...chart.original.z] : [];
+    chart.type = chart.original.type;
+    chart.xlabel = chart.original.xlabel;
+    chart.ylabel = chart.original.ylabel;
+    chart.title = chart.original.title;
+    
+    // Reset sort direction
+    delete chart.sortDirection;
+    
+    // Re-render
+    const el = document.getElementById(chartId);
+    const color = currentData.theme.color || '#3b82f6';
+    
+    el.innerHTML = `
+    <button class="expand-btn" onclick="expandChart('${chartId}')">🔍 Expand</button>
+    <div class="chart-controls">
+        <button class="control-btn" onclick="swapAxes('${chartId}')" title="Swap X/Y Axes">🔄</button>
+        <button class="control-btn" onclick="changeChartType('${chartId}')" title="Toggle Chart Type">📊</button>
+        <button class="control-btn" onclick="sortChart('${chartId}')" title="Sort Data">⬆️</button>
+        <button class="control-btn" onclick="resetChart('${chartId}')" title="Reset Chart">↩️</button>
+    </div>
+`;
+    
+    
     
     renderSingleChart(el, chart, color, false);
 }
@@ -1182,21 +1444,24 @@ function sortChart(chartId) {
     const showControls = !['sankey', 'sunburst', 'pie'].includes(c.type);
     
     el.innerHTML = `
-        <button class="expand-btn" onclick="expandChart('${c.id}')">🔍 Expand</button>
-        ${showControls ? `
-            <div class="chart-controls">
-                <button class="control-btn" onclick="swapAxes('${c.id}')" title="Swap X/Y Axes">
-                    🔄
-                </button>
-                <button class="control-btn" onclick="changeChartType('${c.id}')" title="Toggle Chart Type">
-                    📊
-                </button>
-                <button class="control-btn" onclick="sortChart('${c.id}')" title="Sort Data">
-                    ⬆️
-                </button>
-            </div>
-        ` : ''}
-    `;
+    <button class="expand-btn" onclick="expandChart('${c.id}')">🔍 Expand</button>
+    ${showControls ? `
+        <div class="chart-controls">
+            <button class="control-btn" onclick="swapAxes('${c.id}')" title="Swap X/Y Axes">
+                🔄
+            </button>
+            <button class="control-btn" onclick="changeChartType('${c.id}')" title="Toggle Chart Type">
+                📊
+            </button>
+            <button class="control-btn" onclick="sortChart('${c.id}')" title="Sort Data">
+                ⬆️
+            </button>
+            <button class="control-btn" onclick="resetChart('${c.id}')" title="Reset Chart">
+                ↩️
+            </button>
+        </div>
+    ` : ''}
+`;
     
     renderSingleChart(el, c, color, false);
 });
@@ -1215,4 +1480,7 @@ function sortChart(chartId) {
         });
     </script>
 </body>
+
+
+
 </html>

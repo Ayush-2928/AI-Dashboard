@@ -309,23 +309,40 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
         pass
 
     # 7. FILTERS
+    # 7. FILTERS
     all_filter_candidates = plan.get("filters", []) + valid_text_cols
-# Remove duplicates
+    
+    # Remove duplicates while preserving order
     unique_filters = []
-    seen = set()
+    seen_lower = set()
+    
     for col in all_filter_candidates:
-        if col not in seen:
-            seen.add(col)
+        col_lower = col.lower()
+        if col_lower not in seen_lower:
+            seen_lower.add(col_lower)
             unique_filters.append(col)
-
+    
     filter_candidates = unique_filters[:10]
+    
+    # Track columns already added to prevent duplicates
+    added_columns = set()
+    
     for col in filter_candidates:
         try:
-            if any(f['column'] == col for f in output['filters']): continue
+            # Skip if already added (case-insensitive check)
+            if col.lower() in added_columns:
+                continue
+                
             vals = con.execute(f"SELECT DISTINCT {col} FROM master_view WHERE {col} IS NOT NULL ORDER BY 1 LIMIT 50").df().iloc[:,0].tolist()
             if vals:
-                output["filters"].append({"label": col.replace('_',' ').title(), "column": col, "values": [str(v) for v in vals]})
-        except: pass
+                output["filters"].append({
+                    "label": col.replace('_',' ').title(), 
+                    "column": col, 
+                    "values": [str(v) for v in vals]
+                })
+                added_columns.add(col.lower())
+        except:
+            pass
 
     # 8. KPIS WITH SPARKLINES
     valid_kpis = []
@@ -519,9 +536,67 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
             "z": [],  # For heatmaps
             "source": [],  # For sankey
             "target": [],  # For sankey
-            "value": []  # For sankey
+            "value": [],
+            "level": []   # For sankey
         }
-        
+        # --- SPECIAL LOGIC FOR CHART 2 (DECOMPOSITION / SANKEY) ---
+        if i == 2:
+            c_data["type"] = "sankey"
+            
+            # 1. Grab Top 4 columns (needed for 3 Levels of flow)
+            cat_cols = valid_text_cols[:3] if len(valid_text_cols) >= 2 else []
+            if not cat_cols and len(any_text_cols) >= 2:
+                 cat_cols = any_text_cols[:3]
+            
+            # 2. Metric
+            num_col = valid_num_cols[0] if valid_num_cols and valid_num_cols[0] != "COUNT(*)" else None
+            agg = f"SUM({num_col})" if num_col else "COUNT(*)"
+
+            if len(cat_cols) >= 2:
+                queries = []
+                
+                # LEVEL 1: Col 0 -> Col 1
+                q1 = f"""
+                    SELECT 
+                        COALESCE(CAST({cat_cols[0]} AS VARCHAR), 'Unknown') as source, 
+                        COALESCE(CAST({cat_cols[1]} AS VARCHAR), 'Unknown') as target, 
+                        {agg} as value, 
+                        1 as level 
+                    FROM final_view 
+                    GROUP BY 1, 2
+                """
+                queries.append(q1)
+
+                # LEVEL 2: Col 1 -> Col 2
+                if len(cat_cols) >= 3:
+                    q2 = f"""
+                        SELECT 
+                            COALESCE(CAST({cat_cols[1]} AS VARCHAR), 'Unknown') as source, 
+                            COALESCE(CAST({cat_cols[2]} AS VARCHAR), 'Unknown') as target, 
+                            {agg} as value, 
+                            2 as level 
+                        FROM final_view 
+                        GROUP BY 1, 2
+                    """
+                    queries.append(q2)
+
+   
+                
+                try:
+                    full_sql = " UNION ALL ".join(queries)
+                    df = con.execute(full_sql).df()
+                    df['level'] = df['level'].astype(int)
+                    
+                    c_data["title"] = f"Flow: {' → '.join([c.replace('_',' ').title() for c in cat_cols])}"
+                    c_data["source"] = df['source'].tolist()
+                    c_data["target"] = df['target'].tolist()
+                    c_data["value"] = df['value'].tolist()
+                    c_data["level"] = df['level'].tolist()
+                except: 
+                    pass
+            
+            output["charts"].append(c_data)
+            continue
         success = False
         try:
             sql = chart["sql"].replace("master_view", "final_view")
@@ -564,6 +639,57 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                                 c_data["title"] = f"Distribution: {cat1.replace('_', ' ').title()} vs {cat2.replace('_', ' ').title()}"  # IMPROVED
                             
                             df = con.execute(sql).df().fillna(0)
+                    # CHART 4: DYNAMIC MULTI-LEVEL SANKEY (Flow Decomposition)
+                        elif i == 4:
+                            c_data["type"] = "sankey"
+                            
+                            # 1. Dynamically pick categories
+                            cat_cols = valid_text_cols[:3]
+                            
+                            # 2. Pick metric
+                            num_col = valid_num_cols[0] if valid_num_cols and valid_num_cols[0] != "COUNT(*)" else None
+                            agg = f"SUM({num_col})" if num_col else "COUNT(*)"
+
+                            # 3. Build Multi-Level Query
+                            if len(cat_cols) >= 2:
+                                queries = []
+                                
+                                # LEVEL 1
+                                q1 = f"""
+                                    SELECT 
+                                        {cat_cols[0]} as source, 
+                                        {cat_cols[1]} as target, 
+                                        {agg} as value, 
+                                        1 as level 
+                                    FROM final_view 
+                                    WHERE {cat_cols[0]} IS NOT NULL AND {cat_cols[1]} IS NOT NULL 
+                                    GROUP BY 1, 2
+                                """
+                                queries.append(q1)
+
+                                # LEVEL 2
+                                if len(cat_cols) >= 3:
+                                    q2 = f"""
+                                        SELECT 
+                                            {cat_cols[1]} as source, 
+                                            {cat_cols[2]} as target, 
+                                            {agg} as value, 
+                                            2 as level 
+                                        FROM final_view 
+                                        WHERE {cat_cols[1]} IS NOT NULL AND {cat_cols[2]} IS NOT NULL 
+                                        GROUP BY 1, 2
+                                    """
+                                    queries.append(q2)
+
+                                full_sql = " UNION ALL ".join(queries)
+                                
+                                try:
+                                    df = con.execute(full_sql).df().fillna(0)
+                                    c_data["title"] = f"Flow: {' → '.join([c.replace('_',' ').title() for c in cat_cols])}"
+                                except:
+                                    df = pd.DataFrame()
+                            else:
+                                c_data["title"] = "Not enough categories for Flow Chart"
                     else:
                         # Fallback to bar chart
                         c_data["type"] = "bar"
@@ -574,7 +700,7 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                 
                 elif i == 2 and chart["type"] == "sankey":  # Multi-level Sankey
                     # Try to get 3-4 categorical columns for deep decomposition
-                    available_cats = valid_text_cols[:4] if len(valid_text_cols) >= 4 else valid_text_cols[:3] if len(valid_text_cols) >= 3 else valid_text_cols[:2]
+                    available_cats = valid_text_cols[:3] if len(valid_text_cols) >= 3 else valid_text_cols[:2]
                     
                     if len(available_cats) >= 2:
                         num_col = valid_num_cols[0] if valid_num_cols and valid_num_cols[0] != "COUNT(*)" else None
@@ -590,24 +716,26 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                                         SELECT 
                                             CAST({cat1} AS VARCHAR) as source, 
                                             CAST({cat2} AS VARCHAR) as target, 
-                                            SUM({num_col}) as value 
+                                            SUM({num_col}) as value,
+                                            1 as level
                                         FROM final_view 
                                         WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL 
                                         GROUP BY 1, 2
                                         HAVING SUM({num_col}) > 0
-                                        ORDER BY 3 DESC
+                                        ORDER BY 4, 3 DESC
                                     """
                                 else:
                                     sql = f"""
                                         SELECT 
                                             CAST({cat1} AS VARCHAR) as source, 
                                             CAST({cat2} AS VARCHAR) as target, 
-                                            CAST(COUNT(*) AS DOUBLE) as value 
+                                            CAST(COUNT(*) AS DOUBLE) as value,
+                                            1 as level
                                         FROM final_view 
                                         WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL 
                                         GROUP BY 1, 2
                                         HAVING COUNT(*) > 0
-                                        ORDER BY 3 DESC
+                                        ORDER BY 4, 3 DESC
                                     """
                                 c_data["title"] = f"Root Cause Analysis: {cat1.replace('_', ' ').title()} → {cat2.replace('_', ' ').title()}"  # IMPROVED
                                 
@@ -616,59 +744,62 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                                 cat1, cat2, cat3 = available_cats[0], available_cats[1], available_cats[2]
                                 if num_col:
                                     sql = f"""
-                                        SELECT source, target, value FROM (
-                                            SELECT CAST({cat1} AS VARCHAR) as source, CAST({cat2} AS VARCHAR) as target, SUM({num_col}) as value 
-                                            FROM final_view WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL GROUP BY 1, 2
-                                            UNION ALL
-                                            SELECT CAST({cat2} AS VARCHAR) as source, CAST({cat3} AS VARCHAR) as target, SUM({num_col}) as value 
-                                            FROM final_view WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL GROUP BY 1, 2
-                                        ) WHERE value > 0 ORDER BY value DESC
-                                    """
+    SELECT 
+        CAST({cat1} AS VARCHAR) as source, 
+        CAST({cat2} AS VARCHAR) as target, 
+        SUM({num_col}) as value, 
+        1 as level
+    FROM final_view 
+    WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL 
+    GROUP BY 1, 2
+    HAVING SUM({num_col}) > 0
+    
+    UNION ALL
+    
+    SELECT 
+        CAST({cat2} AS VARCHAR) as source, 
+        CAST({cat3} AS VARCHAR) as target, 
+        SUM({num_col}) as value, 
+        2 as level
+    FROM final_view 
+    WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL 
+    GROUP BY 1, 2
+    HAVING SUM({num_col}) > 0
+"""
+
                                 else:
                                     sql = f"""
-                                        SELECT source, target, value FROM (
-                                            SELECT CAST({cat1} AS VARCHAR) as source, CAST({cat2} AS VARCHAR) as target, CAST(COUNT(*) AS DOUBLE) as value 
-                                            FROM final_view WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL GROUP BY 1, 2
-                                            UNION ALL
-                                            SELECT CAST({cat2} AS VARCHAR) as source, CAST({cat3} AS VARCHAR) as target, CAST(COUNT(*) AS DOUBLE) as value 
-                                            FROM final_view WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL GROUP BY 1, 2
-                                        ) WHERE value > 0 ORDER BY value DESC
-                                    """
+        SELECT 
+            CAST({cat1} AS VARCHAR) as source, 
+            CAST({cat2} AS VARCHAR) as target, 
+            CAST(COUNT(*) AS DOUBLE) as value, 
+            1 as level
+        FROM final_view 
+        WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL 
+        GROUP BY 1, 2
+        HAVING COUNT(*) > 0
+        
+        UNION ALL
+        
+        SELECT 
+            CAST({cat2} AS VARCHAR) as source, 
+            CAST({cat3} AS VARCHAR) as target, 
+            CAST(COUNT(*) AS DOUBLE) as value, 
+            2 as level
+        FROM final_view 
+        WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL 
+        GROUP BY 1, 2
+        HAVING COUNT(*) > 0
+        
+       
+    """
                                 metric_name = num_col.replace('_', ' ').title() if num_col else 'Volume'
                                 c_data["title"] = f"{metric_name} Flow: {cat1.replace('_', ' ').title()} → {cat2.replace('_', ' ').title()} → {cat3.replace('_', ' ').title()}"  # IMPROVED
                                 
-                            else:  # 4+ levels
-                                # 4-level: Cat1 -> Cat2 -> Cat3 -> Cat4
-                                cat1, cat2, cat3, cat4 = available_cats[0], available_cats[1], available_cats[2], available_cats[3]
-                                if num_col:
-                                    sql = f"""
-                                        SELECT source, target, value FROM (
-                                            SELECT CAST({cat1} AS VARCHAR) as source, CAST({cat2} AS VARCHAR) as target, SUM({num_col}) as value 
-                                            FROM final_view WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL GROUP BY 1, 2
-                                            UNION ALL
-                                            SELECT CAST({cat2} AS VARCHAR) as source, CAST({cat3} AS VARCHAR) as target, SUM({num_col}) as value 
-                                            FROM final_view WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL GROUP BY 1, 2
-                                            UNION ALL
-                                            SELECT CAST({cat3} AS VARCHAR) as source, CAST({cat4} AS VARCHAR) as target, SUM({num_col}) as value 
-                                            FROM final_view WHERE {cat3} IS NOT NULL AND {cat4} IS NOT NULL GROUP BY 1, 2
-                                        ) WHERE value > 0 ORDER BY value DESC
-                                    """
-                                else:
-                                    sql = f"""
-                                        SELECT source, target, value FROM (
-                                            SELECT CAST({cat1} AS VARCHAR) as source, CAST({cat2} AS VARCHAR) as target, CAST(COUNT(*) AS DOUBLE) as value 
-                                            FROM final_view WHERE {cat1} IS NOT NULL AND {cat2} IS NOT NULL GROUP BY 1, 2
-                                            UNION ALL
-                                            SELECT CAST({cat2} AS VARCHAR) as source, CAST({cat3} AS VARCHAR) as target, CAST(COUNT(*) AS DOUBLE) as value 
-                                            FROM final_view WHERE {cat2} IS NOT NULL AND {cat3} IS NOT NULL GROUP BY 1, 2
-                                            UNION ALL
-                                            SELECT CAST({cat3} AS VARCHAR) as source, CAST({cat4} AS VARCHAR) as target, CAST(COUNT(*) AS DOUBLE) as value 
-                                            FROM final_view WHERE {cat3} IS NOT NULL AND {cat4} IS NOT NULL GROUP BY 1, 2
-                                        ) WHERE value > 0 ORDER BY value DESC
-                                    """
+
                                 metric_name = num_col.replace('_', ' ').title() if num_col else 'Volume'
                                 c_data["title"] = f"{metric_name} Decomposition: {cat1.replace('_', ' ').title()} → {cat2.replace('_', ' ').title()} → {cat3.replace('_', ' ').title()} → {cat4.replace('_', ' ').title()}"  # IMPROVED
-                            
+                                        
                             df = con.execute(sql).df()
                             
                             if not df.empty and len(df) >= 2:
@@ -720,6 +851,7 @@ def execute_dashboard_logic(dfs, active_filters_json=None):
                 c_data["source"] = df['source'].tolist() if 'source' in df else []
                 c_data["target"] = df['target'].tolist() if 'target' in df else []
                 c_data["value"] = df['value'].tolist() if 'value' in df else []
+                c_data["level"] = df['level'].fillna(1).astype(int).tolist() if 'level' in df else [1] * len(c_data["source"]) # ADD THIS
             else:
                 # Regular charts need x, y, z
                 c_data["x"] = df.iloc[:,0].tolist() if 'x' not in df else df['x'].tolist()
