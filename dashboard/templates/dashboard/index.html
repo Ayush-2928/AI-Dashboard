@@ -814,7 +814,7 @@ if (chart.type === 'sankey') {
     paper_bgcolor: 'rgba(0,0,0,0)',
     plot_bgcolor: 'rgba(0,0,0,0)',
     font: { color: '#94a3b8', size: isModal ? 12 : 10, family: 'Inter' },
-    margin: isModal ? { t: 50, l: 70, r: 40, b: 100 } : { t: 28, l: 35, r: 8, b: 35 },  // MINIMAL margins
+    margin: isModal ? { t: 50, l: 70, r: 40, b: 100 } : { t: 50, l: 35, r: 8, b: 35 },// MINIMAL margins
     autosize: true,
     dragmode: isModal ? 'pan' : false
 };
@@ -839,21 +839,20 @@ if (chart.type === 'sankey') {
     }
     
     // Filter flows based on expanded nodes
-    let filteredSource = [];
-    let filteredTarget = [];
-    let filteredValue = [];
+    const filteredSource = [];
+const filteredTarget = [];
+const filteredValue = [];
+
+chart.source.forEach((source, idx) => {
+    const target = chart.target[idx];
     
-    chart.source.forEach((source, idx) => {
-        const level = chart.level && chart.level[idx] !== undefined ? parseInt(chart.level[idx]) : 1;
-        const target = chart.target[idx];
-        
-        // Show flow if source is expanded
-        if (chart.expandedNodes.includes(source)) {
-            filteredSource.push(source);
-            filteredTarget.push(target);
-            filteredValue.push(chart.value[idx]);
-        }
-    });
+    // Show flow only if source is expanded (this hides the LINES, not the nodes)
+    if (chart.expandedNodes.includes(source)) {
+        filteredSource.push(source);
+        filteredTarget.push(target);
+        filteredValue.push(chart.value[idx]);
+    }
+});
     
     // Calculate FIXED node positions (do this ONCE and store)
     if (!chart.nodePositions || Object.keys(chart.nodePositions).length === 0) {
@@ -861,17 +860,33 @@ if (chart.type === 'sankey') {
         const allNodes = [...new Set([...chart.source, ...chart.target])];
         
         // Assign level to each node
-        allNodes.forEach(node => {
-            let nodeLevel = 4; // Default
-            
-            chart.source.forEach((src, idx) => {
-                const flowLevel = parseInt(chart.level[idx] || 1);
-                if (src === node) nodeLevel = Math.min(nodeLevel, flowLevel);
-                if (chart.target[idx] === node) nodeLevel = Math.min(nodeLevel, flowLevel + 1);
-            });
-            
-            chart.nodePositions[node] = { level: nodeLevel };
+       // Assign level to each node
+allNodes.forEach(node => {
+    let nodeLevel = null;
+    
+    // First, check if this node appears as a TARGET (determines its level)
+    chart.source.forEach((src, idx) => {
+        const flowLevel = parseInt(chart.level[idx] || 1);
+        if (chart.target[idx] === node) {
+            // Target nodes are at flowLevel + 1
+            if (nodeLevel === null) {
+                nodeLevel = flowLevel + 1;
+            }
+        }
+    });
+    
+    // If not found as target, check if it's a source
+    if (nodeLevel === null) {
+        chart.source.forEach((src, idx) => {
+            const flowLevel = parseInt(chart.level[idx] || 1);
+            if (src === node) {
+                nodeLevel = flowLevel;
+            }
         });
+    }
+    
+    chart.nodePositions[node] = { level: nodeLevel || 2 };
+});
         
         // Group nodes by level
         const nodesByLevel = {};
@@ -882,27 +897,30 @@ if (chart.type === 'sankey') {
         });
         
         // Assign Y positions within each level (evenly distributed)
-        Object.keys(nodesByLevel).forEach(level => {
-            const nodesAtLevel = nodesByLevel[level];
-            nodesAtLevel.forEach((node, idx) => {
-                if (nodesAtLevel.length === 1) {
-                    chart.nodePositions[node].y = 0.5;
-                } else {
-                    chart.nodePositions[node].y = 0.1 + (idx * 0.8) / (nodesAtLevel.length - 1);
-                }
-            });
-        });
+       // Assign Y positions within each level (evenly distributed)
+// Assign Y positions within each level (evenly distributed)
+Object.keys(nodesByLevel).forEach(level => {
+    const nodesAtLevel = nodesByLevel[level];
+    nodesAtLevel.forEach((node, idx) => {
+        if (nodesAtLevel.length === 1) {
+            chart.nodePositions[node].y = 0.5; // Center single node
+        } else {
+            // Use more vertical space - from 0.05 to 0.95 (90% of height)
+            chart.nodePositions[node].y = 0.05 + (idx * 0.9) / (nodesAtLevel.length - 1);
+        }
+    });
+});
     }
     
     // Build visible node list
-    const allNodes = [...new Set([...filteredSource, ...filteredTarget])];
+    const allNodes = [...new Set([...chart.source, ...chart.target])];
     const nodeIndices = {};
     allNodes.forEach((node, idx) => { nodeIndices[node] = idx; });
     
     trace.type = 'sankey';
     trace.node = {
-        pad: isModal ? 15 : 10,
-        thickness: isModal ? 20 : 15,
+    pad: isModal ? 15 : 10,
+    thickness: isModal ? 35 : 25,
         line: { color: '#0f172a', width: 1 },
         label: allNodes,
         color: allNodes.map((_, i) => {
@@ -923,11 +941,11 @@ if (chart.type === 'sankey') {
     };
     
     trace.link = {
-        source: filteredSource.map(s => nodeIndices[s]),
-        target: filteredTarget.map(t => nodeIndices[t]),
-        value: filteredValue,
-        color: filteredValue.map(() => 'rgba(100, 116, 139, 0.4)')
-    };
+    source: filteredSource.map(s => nodeIndices[s]),
+    target: filteredTarget.map(t => nodeIndices[t]),
+    value: filteredValue,
+    color: filteredValue.map(() => 'rgba(100, 116, 139, 0.4)')
+};
     trace.orientation = 'h';
     trace.textfont = { size: isModal ? 12 : 10 };
 }
