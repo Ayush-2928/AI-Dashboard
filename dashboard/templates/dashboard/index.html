@@ -844,16 +844,17 @@ const filteredTarget = [];
 const filteredValue = [];
 
 chart.source.forEach((source, idx) => {
+    const level = chart.level && chart.level[idx] !== undefined ? parseInt(chart.level[idx]) : 1;
     const target = chart.target[idx];
     
-    // Show flow only if source is expanded (this hides the LINES, not the nodes)
+    // Show flow if source is expanded
     if (chart.expandedNodes.includes(source)) {
         filteredSource.push(source);
         filteredTarget.push(target);
         filteredValue.push(chart.value[idx]);
     }
 });
-    
+
     // Calculate FIXED node positions (do this ONCE and store)
     if (!chart.nodePositions || Object.keys(chart.nodePositions).length === 0) {
         chart.nodePositions = {};
@@ -921,30 +922,39 @@ Object.keys(nodesByLevel).forEach(level => {
     trace.node = {
     pad: isModal ? 15 : 10,
     thickness: isModal ? 35 : 25,
-        line: { color: '#0f172a', width: 1 },
-        label: allNodes,
-        color: allNodes.map((_, i) => {
-            const baseHue = parseInt(color.slice(1, 3), 16);
-            return `hsl(${(baseHue + i * 25) % 360}, 70%, 55%)`;
-        }),
-        customdata: allNodes,
-        hovertemplate: '<b>%{label}</b><br>Click to expand/collapse<extra></extra>',
-        // Use FIXED positions
-        x: allNodes.map(node => {
-            const storedLevel = chart.nodePositions[node]?.level || 3; // Change default if needed
-            // CHANGE HERE: Divide by 2 instead of 3 to force Level 3 to the far right (1.0)
-            return (storedLevel - 1) / 2; 
-        }),
-        y: allNodes.map(node => {
-            return chart.nodePositions[node]?.y || 0.5;
-        })
-    };
+    line: { color: '#0f172a', width: 1 },
+    label: allNodes,
+    color: allNodes.map((_, i) => {
+        const baseHue = parseInt(color.slice(1, 3), 16);
+        return `hsl(${(baseHue + i * 25) % 360}, 70%, 55%)`;
+    }),
+    customdata: allNodes,
+    hovertemplate: '<b>%{label}</b><br>Click to expand/collapse<extra></extra>',
+    // Use FIXED positions
+    x: allNodes.map(node => {
+        const storedLevel = chart.nodePositions[node]?.level || 3;
+        return (storedLevel - 1) / 2; 
+    }),
+    y: allNodes.map(node => {
+        return chart.nodePositions[node]?.y || 0.5;
+    })
+};
+
+// ADD THIS NEW PROPERTY to the main trace object (after trace.node = {...})
+trace.arrangement = 'fixed';
     
-    trace.link = {
-    source: filteredSource.map(s => nodeIndices[s]),
-    target: filteredTarget.map(t => nodeIndices[t]),
-    value: filteredValue,
-    color: filteredValue.map(() => 'rgba(100, 116, 139, 0.4)')
+trace.link = {
+    source: chart.source.map(s => nodeIndices[s]),
+    target: chart.target.map(t => nodeIndices[t]),
+    value: chart.value,
+    color: chart.source.map((source, idx) => {
+        // Make link invisible if source is collapsed, otherwise show it
+        if (chart.expandedNodes.includes(source)) {
+            return 'rgba(100, 116, 139, 0.4)';
+        } else {
+            return 'rgba(0, 0, 0, 0)'; // Completely transparent
+        }
+    })
 };
     trace.orientation = 'h';
     trace.textfont = { size: isModal ? 12 : 10 };
