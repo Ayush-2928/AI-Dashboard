@@ -946,13 +946,19 @@ trace.arrangement = 'fixed';
 trace.link = {
     source: chart.source.map(s => nodeIndices[s]),
     target: chart.target.map(t => nodeIndices[t]),
-    value: chart.value,
+    value: chart.source.map((source, idx) => {
+        // Use tiny value (0.0001) for collapsed, actual value for expanded
+        if (chart.expandedNodes.includes(source)) {
+            return chart.value[idx];
+        } else {
+            return 0.0001; // Tiny value keeps node visible but doesn't show
+        }
+    }),
     color: chart.source.map((source, idx) => {
-        // Make link invisible if source is collapsed, otherwise show it
         if (chart.expandedNodes.includes(source)) {
             return 'rgba(100, 116, 139, 0.4)';
         } else {
-            return 'rgba(0, 0, 0, 0)'; // Completely transparent
+            return 'rgba(0, 0, 0, 0)'; // Invisible
         }
     })
 };
